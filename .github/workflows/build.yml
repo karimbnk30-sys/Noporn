@@ -1,0 +1,56 @@
+name: Build PureGuard APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # If the repo contains PureGuard.zip (or any .zip with the project), unzip it automatically.
+      - name: Unzip project if uploaded as a zip
+        run: |
+          set -e
+          if [ ! -f settings.gradle.kts ]; then
+            ZIP=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+            if [ -z "$ZIP" ]; then echo "No project or zip found"; exit 1; fi
+            echo "Unzipping $ZIP"
+            mkdir -p _src && unzip -q "$ZIP" -d _src
+          fi
+          # Locate the folder that holds settings.gradle.kts
+          SETTINGS=$(find . -name settings.gradle.kts -not -path "./.git/*" | head -n 1)
+          [ -n "$SETTINGS" ] || { echo "settings.gradle.kts not found"; exit 1; }
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Warn if no AI model is bundled
+        run: |
+          [ -f "$PROJECT_DIR/app/src/main/assets/nsfw_model.tflite" ] || \
+            echo "::warning::nsfw_model.tflite is missing. The APK will build, but screen scanning stays disabled."
+
+      - name: Unit tests
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PureGuard-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
